@@ -88,6 +88,8 @@ fieldset{border:0;margin:0;padding:0}
 .total{border-top:2px solid var(--vino);padding-top:12px;font-weight:700;font-size:24px;color:var(--vino)}
 .nota .btn{width:100%;margin-top:14px}
 .fino{font-size:15px;color:var(--suave);margin-top:12px}
+.acepto{display:flex;gap:12px;align-items:flex-start;font-size:16px;font-weight:400;line-height:1.4;cursor:pointer}.acepto[hidden]{display:none}
+.acepto input{accent-color:var(--oro);width:24px;height:24px;margin:0;flex:none}
 #aviso{font-weight:600;color:#8f1218}#aviso:not(:empty){margin-top:12px}
 
 .pasos{padding-block:60px}
@@ -166,6 +168,7 @@ footer .num{display:block;color:var(--oro);font:700 clamp(42px,8vw,76px)/1.1 "Ba
    <label><input type="radio" name="frec" value="Solo esta vez" checked>Solo esta vez</label>
    <label><input type="radio" name="frec" value="Cada semana">Cada semana, con entrega programada</label>
   </div></fieldset>
+  <label class="acepto" id="acepto" hidden><input type="checkbox" id="guardar"><span>Acepto que la Familia Cardenas guarde mi nombre, dirección y pedido en su registro privado de Google Sheets, solo para coordinar mis entregas. Puedo pedir que los corrijan o borren por WhatsApp. Si no acepto, igual puedo hacer mi pedido.</span></label>
  </form>
  <div class="nota">
   <h3>Tu pedido</h3>
@@ -205,6 +208,8 @@ footer .num{display:block;color:var(--oro);font:700 clamp(42px,8vw,76px)/1.1 "Ba
 // ===== PARA CAMBIAR PRECIOS: edita solo esta lista =====
 // precio: soles por kilo. Usa null si el precio se consulta.
 const TELEFONO = '51927183925';
+// Enlace de la hoja de Google Sheets (termina en /exec). Vacío = no se guarda nada.
+const HOJA_URL = 'https://script.google.com/macros/s/AKfycbzpw6-o7eepQozzMgsCJd-E1e01AAYUgDIUZTIeb4df3kFCFWEhM8n1dYpCLsnEGIig/exec';
 const PRODUCTOS = [
  {id:'regular',  nombre:'Regular',          detalle:'Huevo blanco y rosado clásico',   precio:6.50, huevos:[['#fffdf6',6,14,1],['#eba77c',36,14,1]]},
  {id:'corral',   nombre:'Corral / Criollo', detalle:'Cáscara más firme, yema dorada',  precio:7.00, huevos:[['#d98a58',6,14,1],['#c97843',36,14,1]]},
@@ -263,6 +268,18 @@ const CAMPOS = ['nombre', 'dir', 'ref'];
 try { const g = JSON.parse(localStorage.getItem('cardenas') || '{}'); for (const c of CAMPOS) $(c).value = g[c] || ''; } catch {}
 for (const c of CAMPOS) $(c).addEventListener('input', () => { $(c).removeAttribute('aria-invalid'); $('aviso').textContent = ''; });
 
+$('acepto').hidden = !HOJA_URL;
+// Mismo pedido reenviado = mismo código, para no anotarlo dos veces
+let previo = '', codigo = '';
+function codigoDe(pedido) {
+ const firma = JSON.stringify(pedido);
+ if (firma !== previo) {
+  previo = firma;
+  codigo = 'FC-' + Array.from(crypto.getRandomValues(new Uint8Array(6)), n => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n % 32]).join('');
+ }
+ return codigo;
+}
+
 $('form').addEventListener('submit', ev => {
  ev.preventDefault();
  const v = Object.fromEntries(CAMPOS.map(c => [c, $(c).value.trim()]));
@@ -271,11 +288,16 @@ $('form').addEventListener('submit', ev => {
   if (!v[c]) { $('aviso').textContent = m; $(c).setAttribute('aria-invalid', 'true'); $(c).focus(); return; }
  $('aviso').textContent = '';
  try { localStorage.setItem('cardenas', JSON.stringify(v)); } catch {}
+ const frecuencia = document.querySelector('[name=frec]:checked').value;
+ const pedido = {nombre: v.nombre, direccion: v.dir, referencia: v.ref, frecuencia, kg: {...cant}, total: monto()};
+ const cod = codigoDe(pedido);
+ if (HOJA_URL && $('guardar').checked)
+  fetch(HOJA_URL, {method: 'POST', mode: 'no-cors', credentials: 'omit', keepalive: true, body: JSON.stringify({...pedido, codigo: cod, acepta: true})}).catch(() => {});
  const msg = ['Hola, Familia Cardenas. Quiero hacer un pedido:', '',
   ...elegidos().map(p => `• ${cant[p.id]} kg ${p.nombre}: ${p.precio === null ? 'consultar precio' : soles(p.precio * cant[p.id])}`),
   `*Total: ${textoTotal()}*`, '',
   `Nombre: ${v.nombre}`, `Dirección: ${v.dir}`, ...(v.ref ? [`Referencia: ${v.ref}`] : []),
-  `Entrega: ${document.querySelector('[name=frec]:checked').value}`].join('\n');
+  `Entrega: ${frecuencia}`, `Código: ${cod}`].join('\n');
  location.href = `https://wa.me/${TELEFONO}?text=${encodeURIComponent(msg)}`;
 });
 
